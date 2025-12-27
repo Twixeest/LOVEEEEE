@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Realistic Heart Rate</title>
+    <style>
+        body {
+            margin: 0;
+            background: #000;
+            color: #03ff46;
+            font-family: 'Courier New', monospace;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Интерфейс монитора */
+        #top-bar {
+            padding: 25px;
+            display: flex;
+            justify-content: space-between;
+            z-index: 10;
+            border-bottom: 1px solid rgba(3, 255, 70, 0.3);
+            background: linear-gradient(to bottom, #0a0a0a, #000);
+        }
+
+        .bpm-container { text-align: right; }
+        #bpm-num { font-size: 60px; font-weight: bold; color: #ff0040; text-shadow: 0 0 15px #ff0040; }
+        .label { font-size: 12px; letter-spacing: 3px; opacity: 0.7; }
+
+        #display {
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        #heart-svg {
+            width: 190px;
+            fill: #ff0040;
+            filter: drop-shadow(0 0 25px #ff0040);
+            cursor: pointer;
+            z-index: 5;
+            -webkit-tap-highlight-color: transparent;
+            will-change: transform;
+        }
+
+        #instruction {
+            position: absolute;
+            top: 20%;
+            color: #fff;
+            font-size: 1rem;
+            letter-spacing: 5px;
+            text-align: center;
+            width: 100%;
+            animation: pulseFade 2s infinite;
+        }
+
+        @keyframes pulseFade { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+
+        #final-text {
+            position: absolute;
+            width: 100%;
+            text-align: center;
+            color: #fff;
+            font-size: 2.8rem;
+            font-family: 'Arial Black', sans-serif;
+            text-shadow: 0 0 30px #ff0040;
+            display: none;
+            white-space: nowrap;
+            z-index: 100;
+        }
+
+        canvas {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 160px;
+            pointer-events: none;
+            opacity: 0.7;
+        }
+
+        .fragment { position: absolute; pointer-events: none; font-size: 24px; }
+    </style>
+</head>
+<body>
+
+<div id="top-bar">
+    <div>
+        <div class="label">PATIENT MONITOR</div>
+        <div id="status">STATUS: NORMAL</div>
+    </div>
+    <div class="bpm-container">
+        <div class="label">HEART RATE</div>
+        <div id="bpm-num">60</div>
+    </div>
+</div>
+
+<div id="display">
+    <div id="instruction">НАЖМИ НА СЕРДЦЕ ❤️</div>
+    
+    <svg id="heart-svg" viewBox="0 0 32 32" onclick="activate()">
+        <path d="M16 28.5L14.1 26.7C7.2 20.4 2.5 16.2 2.5 11C2.5 6.8 5.8 3.5 10 3.5C12.4 3.5 14.7 4.6 16 6.4C17.3 4.6 19.6 3.5 22 3.5C26.2 3.5 29.5 6.8 29.5 11C29.5 16.2 24.8 20.4 17.9 26.7L16 28.5Z" />
+    </svg>
+
+    <h1 id="final-text">Я ТЕБЯ ЛЮБЛЮЮЮ❤️💘</h1>
+</div>
+
+<canvas id="ecg"></canvas>
+
+<script>
+    const heart = document.getElementById('heart-svg');
+    const bpmNum = document.getElementById('bpm-num');
+    const status = document.getElementById('status');
+    const instr = document.getElementById('instruction');
+    const canvas = document.getElementById('ecg');
+    const ctx = canvas.getContext('2d');
+    const finalText = document.getElementById('final-text');
+
+    let bpm = 60;
+    let isAccelerating = false;
+    let lastBeat = 0;
+    let audioCtx = null;
+    let wavePos = 0;
+
+    canvas.width = window.innerWidth;
+    canvas.height = 160;
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    // Тот самый реалистичный звук "ЛУБ-ДУБ" + БИП
+    function playHeartSounds() {
+        if (!audioCtx) return;
+
+        const time = audioCtx.currentTime;
+
+        // 1. Первый удар (ЛУБ) - низкий и глухой
+        const osc1 = audioCtx.createOscillator();
+        const gain1 = audioCtx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(50, time);
+        osc1.frequency.exponentialRampToValueAtTime(0.01, time + 0.1);
+        gain1.gain.setValueAtTime(0.4, time);
+        gain1.gain.exponentialRampToValueAtTime(0.01, time + 0.1);
+        osc1.connect(gain1);
+        gain1.connect(audioCtx.destination);
+        osc1.start();
+        osc1.stop(time + 0.1);
+
+        // 2. Второй удар (ДУБ) - чуть позже и чуть выше
+        setTimeout(() => {
+            const osc2 = audioCtx.createOscillator();
+            const gain2 = audioCtx.createGain();
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(65, audioCtx.currentTime);
+            osc2.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            gain2.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain2.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc2.connect(gain2);
+            gain2.connect(audioCtx.destination);
+            osc2.start();
+            osc2.stop(audioCtx.currentTime + 0.1);
+        }, 120);
+
+        // 3. Медицинский "Бип" (только при разгоне)
+        if (isAccelerating) {
+            const beep = audioCtx.createOscillator();
+            const beepGain = audioCtx.createGain();
+            beep.frequency.setValueAtTime(700 + bpm, time);
+            beepGain.gain.setValueAtTime(0.06, time);
+            beepGain.gain.exponentialRampToValueAtTime(0.01, time + 0.08);
+            beep.connect(beepGain);
+            beepGain.connect(audioCtx.destination);
+            beep.start();
+            beep.stop(time + 0.08);
+        }
+    }
+
+    function doBeat() {
+        // Двойная анимация биения
+        heart.style.transition = 'transform 0.08s ease-out';
+        heart.style.transform = 'scale(1.28)';
+        playHeartSounds();
+        
+        setTimeout(() => {
+            heart.style.transform = 'scale(1.1)';
+            setTimeout(() => {
+                heart.style.transform = 'scale(1.2)';
+                setTimeout(() => heart.style.transform = 'scale(1)', 60);
+            }, 50);
+        }, 80);
+    }
+
+    function engine() {
+        const now = Date.now();
+        const interval = 60000 / bpm;
+
+        if (now - lastBeat > interval) {
+            doBeat();
+            lastBeat = now;
+        }
+
+        if (isAccelerating) {
+            if (bpm < 210) {
+                bpm += 0.25; // Сделал медленнее (было 0.45)
+                bpmNum.innerText = Math.floor(bpm);
+                
+                if (bpm > 150) {
+                    status.innerText = "STATUS: CRITICAL";
+                    status.style.color = "#ff0040";
+                    // Тряска
+                    document.body.style.transform = `translate(${Math.random()*3-1.5}px, ${Math.random()*3-1.5}px)`;
+                }
+            } else {
+                boom();
+                return;
+            }
+        }
+
+        drawECG();
+        requestAnimationFrame(engine);
+    }
+
+    function drawECG() {
+        ctx.fillStyle = 'rgba(0,0,0,0.1)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = bpm > 150 ? '#ff0040' : '#03ff46';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 80);
+        for(let i=0; i<canvas.width; i++) {
+            const spike = Math.sin((i + wavePos) * (bpm/400)) * (bpm/15);
+            ctx.lineTo(i, 80 + spike);
+        }
+        ctx.stroke();
+        wavePos += (bpm/30);
+    }
+
+    function activate() {
+        initAudio();
+        if (isAccelerating) return;
+        isAccelerating = true;
+        instr.style.display = 'none';
+        status.innerText = "STATUS: TACHYCARDIA";
+    }
+
+    function boom() {
+        heart.style.display = 'none';
+        canvas.style.display = 'none';
+        document.getElementById('top-bar').style.display = 'none';
+        finalText.style.display = 'block';
+        document.body.style.transform = 'none';
+
+        // Эффект взрыва частиц
+        for(let i=0; i<80; i++) {
+            const p = document.createElement('div');
+            p.className = 'fragment';
+            p.innerHTML = '❤️';
+            p.style.left = '50%'; p.style.top = '50%';
+            const angle = Math.random() * Math.PI * 2;
+            const power = Math.random() * 1500 + 400;
+            const dx = Math.cos(angle) * power + 'px';
+            const dy = Math.sin(angle) * power + 'px';
+            
+            p.animate([
+                { transform: 'translate(-50%, -50%) scale(1)', opacity: 1 },
+                { transform: `translate(${dx}, ${dy}) scale(0)`, opacity: 0 }
+            ], { duration: 1000, fill: 'forwards' });
+            
+            document.body.appendChild(p);
+        }
+    }
+
+    requestAnimationFrame(engine);
+</script>
+</body>
+</html>
